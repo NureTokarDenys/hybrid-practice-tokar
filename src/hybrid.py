@@ -18,7 +18,7 @@ What was changed compared with the starter code:
        impossible all_different), then a full check: domains, names, every constraint separately, typical
        mistakes of small models ("X == 5 or 6", a condition inside "objective").
        semantic_warnings(): checks of a valid IR against the text - a numbered condition or a number of the
-       text not encoded, a single constraint that can never hold.
+       text not encoded, a single constraint that can never hold, a knight's statement not written as X == (S).
     4. solve(): ONE retry. Invalid IR -> the whole IR is written again with the list of errors.
        Valid IR with warnings -> a targeted patch: the model returns only fixes of the flagged constraints and
        new constraints for missing facts, the rest of the IR is kept. The better of the two attempts is used.
@@ -547,12 +547,27 @@ def semantic_warnings(ir: dict, problem: dict) -> list:
             used |= set(dom)
         elif isinstance(dom, dict):
             used |= set(dom.get("values", []))
+    names = [v for v in ir["variables"]][:6]
     for k in sorted(stated - used):
         words = "|".join([str(k)] + [w for w, v in _NUM_WORDS.items() if v == k])
         ctx = re.search(r"[^.\n]*\b(" + words + r")\b[^.\n]*", body, re.I)
         phrase = ctx.group(0).strip() if ctx else str(k)
+        hint = ""
+        q = re.search(r"\b(at least|no fewer than|not fewer than)\s+(" + words + r")\b", phrase, re.I)
+        if q:
+            hint = " e.g. " + " and ".join(f"{n} >= {k}" for n in names[:4])
+        elif re.search(r"\b(at most|no more than|not more than)\s+(" + words + r")\b", phrase, re.I):
+            hint = " e.g. " + " and ".join(f"{n} <= {k}" for n in names[:4])
+        elif re.search(r"\b(together|in total|total|sum)\b", phrase, re.I):
+            hint = f" e.g. {' + '.join(names[:4])} == {k}"
         warns.append(f'the fact "{phrase[:90]}" (number {k}) is not encoded in any constraint: add it as a new '
-                     f'constraint.')
+                     f'constraint.{hint}')
+    # (b2) knights and knaves: every statement "X says: ..." must be encoded as X == (...)
+    for speaker in dict.fromkeys(re.findall(r"\b([A-Z][a-z]+) says\b", text)):
+        var = {_norm(v): v for v in ir["variables"]}.get(_norm(speaker))
+        if var and not any(re.match(r"\s*\(?\s*" + re.escape(var) + r"\s*==\s*\(", c) for c in ir.get("constraints", [])):
+            warns.append(f'the statement of {speaker} is not encoded as {var} == (statement): a knight\'s statement is '
+                         f'true and a knave\'s is false, so write "{var} == (<the statement>)".')
     # (c) a single constraint that cannot hold even alone is almost surely a wrong translation
     try:
         zv, base, conv = ir_solver.build(dict(solver_ir(ir), constraints=[]))
@@ -821,9 +836,24 @@ def _patch_attempt(problem: dict, ir: dict, warnings: list, trace: dict):
         return None, [str(e)[:300]], []
     patch = parsed.model_dump()
     new_ir = json.loads(json.dumps(ir))
+    # only constraints named in a warning may be replaced; everything else was not flagged and stays
+    flagged = {int(n) for w in warnings for n in re.findall(r"^constraint (\d+) ", w)}
+    for spk in re.findall(r"^the statement of \w+ is not encoded as (\w+) ==", "\n".join(warnings), re.M):
+        flagged |= {i + 1 for i, c in enumerate(cons) if re.search(r"\b" + re.escape(spk) + r"\b", c)}
+    rejected = []
     for f in patch["fixes"]:
-        if 1 <= f["number"] <= len(cons):
+        if f["number"] in flagged and 1 <= f["number"] <= len(cons):
             new_ir["constraints"][f["number"] - 1] = f["expr"]
+        else:
+            rejected.append(f)
+    if rejected:
+        entry["rejected_fixes"] = rejected
+        # a "fix" of an unflagged constraint while facts are missing is the model's way of adding a fact:
+        # it is appended as a NEW constraint, the original constraint stays untouched
+        if any(w.startswith("the fact ") or w.startswith("condition ") for w in warnings):
+            for f in rejected:
+                new_ir["constraints"].append(f["expr"])
+                new_ir.setdefault("conditions", []).append("(added from a rejected fix)")
     for n in patch["new"]:
         new_ir["constraints"].append(n["expr"])
         new_ir.setdefault("conditions", []).append(n["condition"])
