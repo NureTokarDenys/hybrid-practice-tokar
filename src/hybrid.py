@@ -11,11 +11,17 @@ What was changed compared with the starter code:
        ("labels") and, for position grids, one all_different group per category. The model only has to
        translate the numbered conditions. This is generic code for answer shapes, not per-problem code.
     2. FORMALIZER_PROMPT: general modelling rules + four worked examples (none from any problem set);
-       the model returns every constraint together with the condition it encodes.
-    3. repair_ir() + validate_ir(): mechanical fixes (names with spaces/hyphens, '&&', '||', '=',
+       the model returns every constraint together with the condition it encodes. The model may use
+       helper functions day(), part(), same_day(), next_to(), directly_before(); expand_macros() compiles
+       them into plain IR expressions, so the solver still receives the standard IR (docs/ir.md).
+    3. repair_ir() + validate_ir(): mechanical fixes (names with spaces/hyphens, '&&', '||', '=', helpers,
        impossible all_different), then a full check: domains, names, every constraint separately, typical
        mistakes of small models ("X == 5 or 6", a condition inside "objective").
-    4. solve(): ONE retry: the whole IR is written again with the list of errors.
+       semantic_warnings(): checks of a valid IR against the text - a numbered condition or a number of the
+       text not encoded, a single constraint that can never hold.
+    4. solve(): ONE retry. Invalid IR -> the whole IR is written again with the list of errors.
+       Valid IR with warnings -> a targeted patch: the model returns only fixes of the flagged constraints and
+       new constraints for missing facts, the rest of the IR is kept. The better of the two attempts is used.
        An invalid JSON answer (LLMError, e.g. a looping model) is also an error that gets the retry.
     5. run_solver(): enumerates up to 10 solutions, counted on the ANSWER variables, so "unique" and
        "multiple" are told apart and helper variables cannot create a fake "multiple".
@@ -81,12 +87,14 @@ SYSTEM = "You translate logic puzzles into a formal constraint representation. Y
 MODELLING_RULES = """How to encode (general rules):
 R1. Start from "Variables to use": copy those variables, domains and labels exactly. You may add helper variables.
 R2. Words are numbered as the labels say. Two-valued roles: 1 = knight / truth-teller, 0 = knave / liar.
-R3. Days with several slots: slot numbers go day by day (see the labels). With P slots per day
-    the day of X is (X - 1) // P and the part of the day is (X - 1) % P (0 = the first part).
-    "same day": (X - 1) // P == (Y - 1) // P          "on an earlier day": (X - 1) // P < (Y - 1) // P
+R3. Days with several slots ("slots" in "Variables to use"): use the helpers day(X) and part(X); their numbers are
+    listed in "slots" (e.g. day 0 = Mon, part 1 = afternoon).
+    "same day": same_day(X, Y)          "the day after X": day(Y) == day(X) + 1          "on an earlier day": day(X) < day(Y)
+    "in the afternoon": part(X) == <number of afternoon>          "on Tuesday": day(X) == <number of Tue>
     "X is the first of all": X < Y for every other Y.          "X is the last of all": X > Y for every other Y.
-R4. Positions: "directly before / right before": X + 1 == Y;  "next to / neighbouring": abs(X - Y) == 1;
-    "somewhere in front of / before / earlier": X < Y.
+R4. Positions: ONLY when the text says "directly" / "immediately" / "right before": directly_before(X, Y);
+    "next to / neighbouring": next_to(X, Y);  "somewhere in front of / before / earlier" (no "directly"): X < Y.
+    The helpers day, part, same_day, next_to, directly_before are the only functions besides abs().
 R5. Numbers: "at least k": X >= k; "no more than k / at most k": X <= k; "fewer than Y": X < Y; "in total": A + B == T.
 R6. Knights and knaves: a statement S said by X becomes X == (S). Do NOT put knights into all_different.
     "us" / "we" / "all of us" includes the speaker. "X is a knave" is (X == 0); "all of us are knaves": (A + B + C == 0).
@@ -100,15 +108,15 @@ FEW_SHOT = r"""Example 1.
 Puzzle: Five lectures - Algebra, Biology, Chemistry, Drawing and Ethics - are held on Tuesday and Wednesday. Each day has three slots: first, second and third (6 slots), so one slot stays free.
 1. Ethics is the last lecture of the week. 2. Chemistry is in the slot directly after Algebra, on the same day.
 3. Drawing is on an earlier day than Biology. 4. Algebra is in a first slot.
-Variables to use: {"variables": {"Algebra": [1, 6], "Biology": [1, 6], "Chemistry": [1, 6], "Drawing": [1, 6], "Ethics": [1, 6]}, "labels": {"1": "Tue first", "2": "Tue second", "3": "Tue third", "4": "Wed first", "5": "Wed second", "6": "Wed third"}}
+Variables to use: {"variables": {"Algebra": [1, 6], "Biology": [1, 6], "Chemistry": [1, 6], "Drawing": [1, 6], "Ethics": [1, 6]}, "labels": {"1": "Tue first", "2": "Tue second", "3": "Tue third", "4": "Wed first", "5": "Wed second", "6": "Wed third"}, "slots": {"per_day": 3, "day": {"0": "Tue", "1": "Wed"}, "part": {"0": "first", "1": "second", "2": "third"}}}
 IR:
 {"variables": {"Algebra": [1, 6], "Biology": [1, 6], "Chemistry": [1, 6], "Drawing": [1, 6], "Ethics": [1, 6]},
  "all_different": [["Algebra", "Biology", "Chemistry", "Drawing", "Ethics"]],
  "constraints": [
   {"condition": "1. Ethics is the last lecture of the week.", "expr": "Ethics > Algebra and Ethics > Biology and Ethics > Chemistry and Ethics > Drawing"},
-  {"condition": "2. Chemistry is in the slot directly after Algebra, on the same day.", "expr": "Algebra + 1 == Chemistry and (Algebra - 1) // 3 == (Chemistry - 1) // 3"},
-  {"condition": "3. Drawing is on an earlier day than Biology.", "expr": "(Drawing - 1) // 3 < (Biology - 1) // 3"},
-  {"condition": "4. Algebra is in a first slot.", "expr": "(Algebra - 1) % 3 == 0"}],
+  {"condition": "2. Chemistry is in the slot directly after Algebra, on the same day.", "expr": "directly_before(Algebra, Chemistry) and same_day(Algebra, Chemistry)"},
+  {"condition": "3. Drawing is on an earlier day than Biology.", "expr": "day(Drawing) < day(Biology)"},
+  {"condition": "4. Algebra is in a first slot.", "expr": "part(Algebra) == 0"}],
  "labels": {"1": "Tue first", "2": "Tue second", "3": "Tue third", "4": "Wed first", "5": "Wed second", "6": "Wed third"}}
 
 Example 2.
@@ -130,7 +138,7 @@ IR:
 {"variables": {"Olek": [1, 3], "Pavlo": [1, 3], "Rita": [1, 3], "cat": [1, 3], "dog": [1, 3], "parrot": [1, 3]},
  "all_different": [["Olek", "Pavlo", "Rita"], ["cat", "dog", "parrot"]],
  "constraints": [
-  {"condition": "1. The cat owner lives directly to the left of Rita.", "expr": "cat + 1 == Rita"},
+  {"condition": "1. The cat owner lives directly to the left of Rita.", "expr": "directly_before(cat, Rita)"},
   {"condition": "2. Pavlo lives in house 3.", "expr": "Pavlo == 3"},
   {"condition": "3. Olek does not own the parrot.", "expr": "Olek != parrot"},
   {"condition": "4. The dog lives in house 3.", "expr": "dog == 3"}]}
@@ -206,6 +214,68 @@ def parse_answer_format(fmt: str) -> Optional[dict]:
     return None
 
 
+def _detect_slots(words: list) -> Optional[dict]:
+    """'Mon morning', 'Mon afternoon', 'Tue morning', ... -> {"per_day": 2, "day": {...}, "part": {...}}."""
+    parts = [w.split() for w in words]
+    if len(words) < 4 or any(len(p) != 2 for p in parts):
+        return None
+    days = []
+    for d, _ in parts:
+        if not days or days[-1] != d:
+            days.append(d)
+    if len(days) < 2 or len(set(days)) != len(days) or len(words) % len(days):
+        return None
+    per_day = len(words) // len(days)
+    if per_day < 2:
+        return None
+    first = [p for d, p in parts[:per_day]]
+    for i, (d, p) in enumerate(parts):                      # regular grid: day i // P, part i % P
+        if d != days[i // per_day] or p != first[i % per_day]:
+            return None
+    return {"per_day": per_day, "day": {str(i): d for i, d in enumerate(days)},
+            "part": {str(i): p for i, p in enumerate(first)}}
+
+
+_MACRO_SPELLING = [(r"\bsame[ -]day\s*\(", "same_day("), (r"\bnext[ -]to\s*\(", "next_to("),
+                   (r"\bdirectly[ -]before\s*\(", "directly_before(")]
+
+
+def expand_macros(expr: str, slots: Optional[dict]) -> str:
+    """Compile the helper functions into plain IR expressions (deterministic, before validation)."""
+    for pat, rep in _MACRO_SPELLING:
+        expr = re.sub(pat, rep, expr)
+    if not re.search(r"\b(day|part|same_day|next_to|directly_before)\s*\(", expr):
+        return expr
+    tree = ast.parse(expr, mode="eval")
+    per_day = (slots or {}).get("per_day")
+
+    def P(a):
+        if not per_day:
+            raise ValueError("day()/part()/same_day() can be used only when 'slots' are given")
+        return per_day
+
+    class Expand(ast.NodeTransformer):
+        def visit_Call(self, node):
+            self.generic_visit(node)
+            if not isinstance(node.func, ast.Name):
+                return node
+            n, a = node.func.id, [ast.unparse(x) for x in node.args]
+            if n == "day" and len(a) == 1:
+                s = f"(({a[0]}) - 1) // {P(a)}"
+            elif n == "part" and len(a) == 1:
+                s = f"(({a[0]}) - 1) % {P(a)}"
+            elif n == "same_day" and len(a) == 2:
+                s = f"(({a[0]}) - 1) // {P(a)} == (({a[1]}) - 1) // {P(a)}"
+            elif n == "next_to" and len(a) == 2:
+                s = f"abs(({a[0]}) - ({a[1]})) == 1"
+            elif n == "directly_before" and len(a) == 2:
+                s = f"({a[0]}) + 1 == ({a[1]})"
+            else:
+                return node
+            return ast.parse(s, mode="eval").body
+    return ast.unparse(Expand().visit(tree))
+
+
 def make_skeleton(problem: dict) -> Optional[dict]:
     """The part of the IR that follows from the answer format alone (no understanding of the puzzle)."""
     shape = parse_answer_format(problem["answer_format"])
@@ -219,7 +289,11 @@ def make_skeleton(problem: dict) -> Optional[dict]:
             dom, labels = [0, 1], {"1": words[0], "0": words[1]}
         else:
             dom, labels = [1, len(words)], {str(i + 1): w for i, w in enumerate(words)}
-        return {"variables": {_ident(k): list(dom) for k in shape["keys"]}, "labels": labels}
+        sk = {"variables": {_ident(k): list(dom) for k in shape["keys"]}, "labels": labels}
+        slots = _detect_slots(words)
+        if slots:
+            sk["slots"] = slots
+        return sk
     pos = sorted(int(p) for p in shape["positions"])
     dom = [pos[0], pos[-1]]
     variables, groups = {}, []
@@ -325,7 +399,9 @@ def repair_ir(ir: dict, skeleton: Optional[dict] = None) -> tuple[dict, list]:
             kept.append(g)
     if "all_different" in ir:
         ir["all_different"] = kept
-    # 3. operator spelling
+    if skeleton and skeleton.get("slots"):
+        ir["slots"] = skeleton["slots"]
+    # 3. operator spelling and helper functions
     cons = []
     for c in ir.get("constraints", []):
         if not isinstance(c, str):
@@ -334,6 +410,10 @@ def repair_ir(ir: dict, skeleton: Optional[dict] = None) -> tuple[dict, list]:
         new = c.replace("&&", " and ").replace("||", " or ")
         new = re.sub(r"(?<![=!<>])=(?!=)", "==", new)          # single '=' -> '=='
         new = re.sub(r"!(?!=)", " not ", new)                    # '!' (not '!=') -> 'not'
+        try:
+            new = expand_macros(new, ir.get("slots"))
+        except (SyntaxError, ValueError):
+            pass                                                 # validate_ir reports it
         if new != c:
             fixes.append(f"rewrote constraint {c!r} -> {new!r}")
         cons.append(new)
@@ -439,6 +519,59 @@ def validate_ir(ir: dict, problem: Optional[dict] = None) -> list:
     return errors
 
 
+_NUM_WORDS = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+              "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12}
+_QUANT = r"(?:at least|at most|no more than|no fewer than|not more than|not fewer than|exactly|more than|fewer than|less than)"
+
+
+def semantic_warnings(ir: dict, problem: dict) -> list:
+    """Checks of a VALID IR against the puzzle text. They cannot prove the IR wrong, so they are warnings:
+    they trigger the (single) retry, but do not stop the pipeline."""
+    warns, text = [], problem["text"]
+    # (a) every numbered condition must be encoded
+    conds = " ".join(str(c) for c in ir.get("conditions", []))
+    numbered = re.findall(r"(?m)^\s*(\d+)\.\s+(.+)$", text)
+    if len(ir.get("constraints", [])) < len(numbered):          # fewer constraints than conditions
+        for n, line in numbered:
+            if not re.search(r"(?<!\d)" + n + r"\.", conds) and _norm(line[:30]) not in _norm(conds):
+                warns.append(f'condition {n} ("{line.strip()[:80]}") is not encoded: add a constraint for it.')
+    # (b) numbers stated in the text (outside the condition numbering) must appear in the IR
+    body = re.sub(r"(?m)^\s*\d+\.\s+", " ", text)
+    stated = {int(x) for x in re.findall(r"(?<![\w.])(\d+)(?![\w])", body)}
+    stated |= {_NUM_WORDS[w.lower()] for w in re.findall(_QUANT + r"\s+(" + "|".join(_NUM_WORDS) + r")\b", body, re.I)}
+    used = set()
+    for s in list(ir.get("constraints", [])) + list((ir.get("objective") or {}).values()):
+        used |= {int(x) for x in re.findall(r"\d+", str(s))}
+    for dom in ir["variables"].values():
+        if isinstance(dom, list):
+            used |= set(dom)
+        elif isinstance(dom, dict):
+            used |= set(dom.get("values", []))
+    for k in sorted(stated - used):
+        words = "|".join([str(k)] + [w for w, v in _NUM_WORDS.items() if v == k])
+        ctx = re.search(r"[^.\n]*\b(" + words + r")\b[^.\n]*", body, re.I)
+        phrase = ctx.group(0).strip() if ctx else str(k)
+        warns.append(f'the fact "{phrase[:90]}" (number {k}) is not encoded in any constraint: add it as a new '
+                     f'constraint.')
+    # (c) a single constraint that cannot hold even alone is almost surely a wrong translation
+    try:
+        zv, base, conv = ir_solver.build(dict(solver_ir(ir), constraints=[]))
+        for i, c in enumerate(ir.get("constraints", [])):
+            s = z3.Solver()
+            s.set("timeout", 5000)
+            s.add(*base)
+            s.add(ir_solver._as_bool(conv(ast.parse(c, mode="eval"))))
+            if s.check() == z3.unsat:
+                cond = (ir.get("conditions") or [None] * (i + 1))[i] if i < len(ir.get("conditions", [])) else None
+                warns.append(f"constraint {i + 1} {json.dumps(c)}" + (f' (for "{cond[:70]}")' if cond else "") +
+                             " can never be true together with the domains and all_different: it is mistranslated. "
+                             "Two variables of one all_different group are never equal; 'same day' compares days, "
+                             "'neighbouring' is abs(X - Y) == 1.")
+    except Exception:  # noqa: BLE001
+        pass
+    return warns
+
+
 def _domain_size(dom) -> Optional[int]:
     if isinstance(dom, list) and len(dom) == 2 and all(isinstance(x, int) for x in dom):
         return dom[1] - dom[0] + 1
@@ -470,7 +603,8 @@ def _check_expr(expr, conv, variables) -> Optional[str]:
             name = text.split(":", 1)[1].strip()
             return (f'uses "{name}", which is not declared in "variables" '
                     f'(declared: {", ".join(list(variables)[:30])}).')
-        return f"{text}; allowed: numbers, variables, + - * // %, comparisons, and/or/not, abs()."
+        return (f"{text}; allowed: numbers, variables, + - * // %, comparisons, and/or/not, abs(), "
+                f"next_to(X, Y), directly_before(X, Y), and day(X), part(X), same_day(X, Y) when slots are given.")
     except Exception as e:  # noqa: BLE001  (z3 sort errors etc.)
         return f"cannot be translated: {e}"
     return None
@@ -614,7 +748,7 @@ def present(problem: dict, ir: dict, result: dict, decoder=None) -> tuple[dict, 
 
 # ----------------------------------------------------------------------------- pipeline
 def _attempt(problem: dict, feedback: Optional[str], trace: dict):
-    """One formalisation attempt. Returns (ir or None, errors)."""
+    """One formalisation attempt. Returns (ir or None, errors, warnings)."""
     entry = {"feedback": feedback} if feedback else {}
     try:
         raw_ir = formalize(problem, feedback)
@@ -622,20 +756,96 @@ def _attempt(problem: dict, feedback: Optional[str], trace: dict):
         msg = f"your answer was not valid IR JSON ({str(e)[:300]}). Keep the answer short."
         entry.update({"ir": None, "errors": [msg], "raw_model_output": (e.raw or "")[:4000]})
         trace["attempts"].append(entry)
-        return None, [msg]
+        return None, [msg], []
     ir, fixes = repair_ir(raw_ir, make_skeleton(problem))
     errors = validate_ir(ir, problem)
-    entry.update({"ir": raw_ir, "errors": errors})
+    warnings = [] if errors else semantic_warnings(ir, problem)
+    entry.update({"ir": raw_ir, "errors": errors, "warnings": warnings})
     if fixes:
         entry.update({"repairs": fixes, "repaired_ir": ir})
     trace["attempts"].append(entry)
-    return ir, errors
+    return ir, errors, warnings
 
 
-def _feedback(errors: list) -> str:
+class Fix(BaseModel):
+    number: int             # number of a constraint in the current list
+    expr: str               # corrected expression
+
+
+class Patch(BaseModel):
+    fixes: list[Fix] = Field(default_factory=list)
+    new: list[ConstraintItem] = Field(default_factory=list)
+
+
+PATCH_PROMPT = """A puzzle was translated into constraints for a solver. Most of the translation is correct,
+but an automatic check found the problems listed below. Fix ONLY these problems.
+
+{ir_spec}
+
+{rules}
+
+Puzzle:
+{text}
+
+Variables: {variables}
+all_different: {all_different}
+{labels}
+Current constraints:
+{constraints}
+
+Problems found:
+{problems}
+
+Answer with JSON: {{"fixes": [{{"number": <number of a wrong constraint>, "expr": "<corrected expression>"}}],
+"new": [{{"condition": "<text of a missing fact or condition>", "expr": "<expression>"}}]}}
+Use "fixes" ONLY for the constraints named in the problems and "new" for facts that are missing.
+Never change a constraint that is not named in the problems. Do not solve the puzzle."""
+
+
+def _patch_attempt(problem: dict, ir: dict, warnings: list, trace: dict):
+    """Retry for a VALID IR with warnings: the model returns only corrections, the rest of the IR is kept."""
+    cons, conds = list(ir.get("constraints", [])), list(ir.get("conditions", []))
+    listing = "\n".join(f"{i + 1}. [{conds[i] if i < len(conds) else ''}] {c}" for i, c in enumerate(cons))
+    labels = f"labels: {json.dumps(ir['labels'], ensure_ascii=False)}" if ir.get("labels") else ""
+    if ir.get("slots"):
+        labels += f"\nslots: {json.dumps(ir['slots'], ensure_ascii=False)}"
+    prompt = PATCH_PROMPT.format(ir_spec=IR_SPEC, rules=MODELLING_RULES, text=problem["text"],
+                                 variables=json.dumps(ir["variables"]), all_different=json.dumps(ir.get("all_different", [])),
+                                 labels=labels, constraints=listing, problems="\n".join(f"- {w}" for w in warnings))
+    entry = {"kind": "patch", "feedback": "\n".join(warnings)}
+    try:
+        parsed, raw = llm.ask_json(prompt, Patch, system=SYSTEM, temperature=RETRY_TEMPERATURE)
+    except llm.LLMError as e:
+        entry.update({"ir": None, "errors": [str(e)[:300]], "raw_model_output": (e.raw or "")[:4000]})
+        trace["attempts"].append(entry)
+        return None, [str(e)[:300]], []
+    patch = parsed.model_dump()
+    new_ir = json.loads(json.dumps(ir))
+    for f in patch["fixes"]:
+        if 1 <= f["number"] <= len(cons):
+            new_ir["constraints"][f["number"] - 1] = f["expr"]
+    for n in patch["new"]:
+        new_ir["constraints"].append(n["expr"])
+        new_ir.setdefault("conditions", []).append(n["condition"])
+    new_ir, fixes = repair_ir(new_ir, make_skeleton(problem))
+    errors = validate_ir(new_ir, problem)
+    new_warnings = [] if errors else semantic_warnings(new_ir, problem)
+    entry.update({"patch": patch, "ir": new_ir, "errors": errors, "warnings": new_warnings})
+    if fixes:
+        entry["repairs"] = fixes
+    trace["attempts"].append(entry)
+    return new_ir, errors, new_warnings
+
+
+def _feedback(ir: Optional[dict], errors: list, warnings: list) -> str:
     # the previous IR itself is NOT shown: a small model then tends to copy it unchanged;
     # every message already quotes the expression it is about
-    return "\n".join(["Errors:"] + [f"- {e}" for e in errors])
+    lines = []
+    if errors:
+        lines += ["Errors:"] + [f"- {e}" for e in errors]
+    if warnings:
+        lines += ["Probable mistakes (check them against the puzzle text):"] + [f"- {w}" for w in warnings]
+    return "\n".join(lines)
 
 
 def solve(problem: dict) -> dict:
@@ -649,9 +859,18 @@ def solve(problem: dict) -> dict:
 
 
 def _solve(problem: dict, trace: dict) -> dict:
-    ir, errors = _attempt(problem, None, trace)
-    if errors:                                           # ONE retry: the whole IR is written again with the errors
-        ir, errors = _attempt(problem, _feedback(errors), trace)
+    ir, errors, warnings = _attempt(problem, None, trace)
+    if errors or warnings:                               # ONE retry with the errors / warnings as feedback
+        if errors:                                       # invalid IR: the whole IR is written again
+            ir2, errors2, warnings2 = _attempt(problem, _feedback(ir, errors, warnings), trace)
+        else:                                            # valid IR with suspicious parts: targeted patch
+            ir2, errors2, warnings2 = _patch_attempt(problem, ir, warnings, trace)
+        # keep the better attempt: no errors first, then fewer warnings; on a tie the retry wins
+        if (bool(errors2), len(warnings2)) <= (bool(errors), len(warnings)):
+            ir, errors, warnings = ir2, errors2, warnings2
+            trace["used_attempt"] = 2
+        else:
+            trace["used_attempt"] = 1
     if errors:
         raise HybridError("invalid IR after retry: " + "; ".join(errors)[:1000])
 
