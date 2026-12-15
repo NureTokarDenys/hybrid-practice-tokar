@@ -1,17 +1,24 @@
 """HYBRID (neuro-symbolic) pipeline:
 
-    problem text --(LLM formalizer)--> IR --(validation)--> Z3 solver
+    problem text --(LLM formalizer)--> IR --(repair + validation)--> Z3 solver
                  --(presentation)--> answer
 
-Done so far (the remaining TODO(team) parts follow the order of the starter code):
+What was changed compared with the starter code:
     1. FORMALIZER_PROMPT: general modelling rules + four worked examples (none from any problem set);
        the model returns every constraint together with the condition it encodes.
+    2. repair_ir() + validate_ir(): mechanical fixes (names with spaces/hyphens, '&&', '||', '=',
+       impossible all_different), then a full check: domains, names, every constraint separately, typical
+       mistakes of small models ("X == 5 or 6", a condition inside "objective").
 
 See docs/ir.md for the IR format.
 """
+import ast
 import json
+import keyword
+import re
 from typing import Any, Optional
 
+import z3
 from pydantic import BaseModel, Field
 
 import ir_solver
@@ -139,6 +146,15 @@ Answer format: {answer_format}
 Answer with the IR JSON only."""
 
 
+# ----------------------------------------------------------------------------- helpers
+def _ident(name: str) -> str:
+    """'Wrap-up' -> 'Wrap_up', 'guitar case' -> 'guitar_case'."""
+    s = re.sub(r"[^A-Za-z0-9_]+", "_", str(name).strip()).strip("_")
+    if s and s[0].isdigit():
+        s = "v_" + s
+    return s
+
+
 # ----------------------------------------------------------------------------- formalisation
 def formalize(problem: dict, feedback: Optional[str] = None) -> dict:
     """Ask the model for an IR encoding of the problem. `feedback` = error messages from a previous attempt."""
@@ -152,7 +168,74 @@ def formalize(problem: dict, feedback: Optional[str] = None) -> dict:
     return ir
 
 
-# ----------------------------------------------------------------------------- validation
+# ----------------------------------------------------------------------------- repair, validation
+_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_RESERVED = set(keyword.kwlist) | {"abs"}
+
+
+def _rename(ir: dict, renames: dict) -> None:
+    """Rename variables everywhere (in place). Valid identifiers are replaced as whole words."""
+    if not renames:
+        return
+    ir["variables"] = {renames.get(k, k): v for k, v in ir["variables"].items()}
+    ir["all_different"] = [[renames.get(x, x) for x in g] for g in ir.get("all_different", [])]
+    order = sorted(renames, key=len, reverse=True)           # longest first: "duffel bag" before "bag"
+
+    def sub(s):
+        if not isinstance(s, str):
+            return s
+        for old in order:
+            pat = r"(?<![A-Za-z0-9_])" + re.escape(old) + r"(?![A-Za-z0-9_])"
+            s = re.sub(pat, renames[old], s)
+        return s
+    ir["constraints"] = [sub(c) for c in ir.get("constraints", [])]
+    if ir.get("objective"):
+        ir["objective"] = {k: sub(v) for k, v in ir["objective"].items()}
+
+
+def repair_ir(ir: dict) -> tuple[dict, list]:
+    """Mechanical, meaning-preserving fixes. Returns (new_ir, list of fixes)."""
+    fixes, ir = [], json.loads(json.dumps(ir))
+    ir.setdefault("variables", {})
+    if not isinstance(ir["variables"], dict):
+        return ir, fixes
+    # 1. names that are not identifiers ("Wrap-up", "guitar case")
+    renames = {}
+    for name in list(ir["variables"]):
+        if not _IDENT.match(name):
+            new = _ident(name)
+            if new and new not in ir["variables"] and new not in renames.values():
+                renames[name] = new
+    if renames:
+        _rename(ir, renames)
+        fixes.append(f"renamed variables {renames}")
+    # 2. an all_different group with more variables than values can never hold (e.g. knights in [0, 1])
+    kept = []
+    for g in ir.get("all_different", []) or []:
+        sizes = [_domain_size(ir["variables"].get(x)) for x in g] if isinstance(g, list) else [None]
+        if isinstance(g, list) and len(g) > 2 and all(s is not None for s in sizes) and len(g) > max(sizes):
+            fixes.append(f"removed impossible all_different {g}: {len(g)} variables, {max(sizes)} values")
+        else:
+            kept.append(g)
+    if "all_different" in ir:
+        ir["all_different"] = kept
+    # 3. operator spelling
+    cons = []
+    for c in ir.get("constraints", []):
+        if not isinstance(c, str):
+            cons.append(c)
+            continue
+        new = c.replace("&&", " and ").replace("||", " or ")
+        new = re.sub(r"(?<![=!<>])=(?!=)", "==", new)          # single '=' -> '=='
+        new = re.sub(r"!(?!=)", " not ", new)                    # '!' (not '!=') -> 'not'
+        if new != c:
+            fixes.append(f"rewrote constraint {c!r} -> {new!r}")
+        cons.append(new)
+    if "constraints" in ir:
+        ir["constraints"] = cons
+    return ir, fixes
+
+
 def solver_ir(ir: dict) -> dict:
     """The part of the IR that ir_solver understands."""
     out = {k: ir[k] for k in SOLVER_KEYS if ir.get(k)}
@@ -160,12 +243,131 @@ def solver_ir(ir: dict) -> dict:
     return out
 
 
-def validate_ir(ir: dict, problem: Optional[dict] = None) -> list:
-    """Return a list of human-readable error messages; an empty list means the IR is valid.
+_OPTIMISATION_WORDS = re.compile(r"\b(maximi[sz]e|minimi[sz]e|maximum|minimum|maximal|minimal|largest|smallest|"
+                                 r"highest|lowest|greatest|fewest|cheapest|best|optimal|"
+                                 r"as (?:many|few|much|little|large|small) as possible)\b", re.I)
 
-    TODO(team): domains, declared names, syntax of every constraint.
-    """
-    return []
+
+def validate_ir(ir: dict, problem: Optional[dict] = None) -> list:
+    """Return a list of human-readable error messages; an empty list means the IR is valid."""
+    errors = []
+    variables = ir.get("variables")
+    if not isinstance(variables, dict) or not variables:
+        return ['"variables" must be a non-empty object {"Name": [lo, hi], ...}.']
+
+    zv = {}
+    for name, dom in variables.items():
+        if not _IDENT.match(name) or name in _RESERVED:
+            errors.append(f'variable name "{name}" is not allowed: use letters, digits and "_" only '
+                          f'(e.g. "{_ident(name) or "X1"}").')
+            continue
+        if isinstance(dom, list):
+            if len(dom) != 2 or not all(isinstance(x, int) and not isinstance(x, bool) for x in dom):
+                errors.append(f'domain of "{name}" must be [lo, hi] with two integers, got {json.dumps(dom)}. '
+                              f'Words are not allowed: use their numbers.')
+                continue
+            if dom[0] > dom[1]:
+                errors.append(f'domain of "{name}" is empty: lo {dom[0]} > hi {dom[1]}.')
+                continue
+        elif isinstance(dom, dict):
+            vals = dom.get("values")
+            if set(dom) != {"values"} or not isinstance(vals, list) or not vals or \
+                    not all(isinstance(x, int) and not isinstance(x, bool) for x in vals):
+                errors.append(f'domain of "{name}" must be {{"values": [integers]}}, got {json.dumps(dom)}.')
+                continue
+        else:
+            errors.append(f'domain of "{name}" must be [lo, hi] or {{"values": [...]}}, got {json.dumps(dom)}.')
+            continue
+        zv[name] = z3.Int(name)
+
+    for i, grp in enumerate(ir.get("all_different", []) or []):
+        if not isinstance(grp, list) or len(grp) < 2:
+            errors.append(f"all_different group {i + 1} must be a list of at least two variable names, got {grp}.")
+            continue
+        unknown = [g for g in grp if g not in variables]
+        if unknown:
+            errors.append(f"all_different group {i + 1} uses undeclared variables {unknown}; declare them in "
+                          f'"variables" or remove them.')
+            continue
+        sizes = [_domain_size(variables[g]) for g in grp]
+        if all(s is not None for s in sizes) and len(grp) > max(sizes):
+            errors.append(f"all_different group {i + 1} {grp} is impossible: {len(grp)} variables but only "
+                          f"{max(sizes)} possible values. Remove this group (e.g. several people can be knaves).")
+
+    conv = ir_solver._Conv(zv)
+    cons = ir.get("constraints", []) or []
+    if not cons:
+        errors.append('"constraints" is empty: encode every numbered condition of the puzzle.')
+    for i, c in enumerate(cons):
+        msg = _check_expr(c, conv, variables)
+        if msg:
+            errors.append(f"constraint {i + 1} {json.dumps(c)}: {msg}")
+
+    obj = ir.get("objective")
+    if obj:
+        if not isinstance(obj, dict) or len(obj) != 1 or next(iter(obj)) not in ("maximize", "minimize"):
+            errors.append('objective must be {"maximize": "<expr>"} or {"minimize": "<expr>"}.')
+        else:
+            expr = next(iter(obj.values()))
+            msg = _check_expr(expr, conv, variables)
+            if msg:
+                errors.append(f"objective: {msg}")
+            elif re.search(r"==|!=|<|>", expr):
+                errors.append(f'objective {json.dumps(expr)} contains a condition. A condition belongs to '
+                              f'"constraints"; remove "objective".')
+            elif problem is not None and not _OPTIMISATION_WORDS.search(problem["text"]):
+                errors.append('the puzzle does not ask for a largest/smallest/best value: remove "objective" '
+                              'and encode every condition in "constraints".')
+
+    labels = ir.get("labels")
+    if labels:
+        bad = [k for k in labels if not re.fullmatch(r"-?\d+", str(k).strip())]
+        if bad:
+            errors.append(f'"labels" keys must be numbers (the value a variable takes), got {bad}.')
+
+    if not errors:                                   # final safety net: exactly what the solver will do
+        try:
+            ir_solver.build(solver_ir(ir))
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"the solver cannot build the model: {e}")
+    return errors
+
+
+def _domain_size(dom) -> Optional[int]:
+    if isinstance(dom, list) and len(dom) == 2 and all(isinstance(x, int) for x in dom):
+        return dom[1] - dom[0] + 1
+    if isinstance(dom, dict) and isinstance(dom.get("values"), list):
+        return len(set(dom["values"]))
+    return None
+
+
+def _check_expr(expr, conv, variables) -> Optional[str]:
+    if not isinstance(expr, str) or not expr.strip():
+        return "must be a non-empty string expression."
+    if re.search(r"['\"]", expr):
+        return "contains text in quotes; only numbers and variable names are allowed (use the numbers of the words)."
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError as e:
+        return f"is not a valid expression ({e.msg}). Use ==, !=, <, <=, >, >=, and, or, not, abs()."
+    for node in ast.walk(tree):                      # "X == 5 or 6" means "(X == 5) or 6", which is always true
+        if isinstance(node, ast.BoolOp):
+            for v in node.values:
+                if isinstance(v, ast.Constant) and not isinstance(v.value, bool):
+                    return (f"a bare number {v.value!r} next to and/or: \"X == 5 or 6\" means \"(X == 5) or 6\", "
+                            f"which is always true. Write \"(X == 5) or (X == 6)\".")
+    try:
+        conv(tree)
+    except ValueError as e:
+        text = str(e)
+        if text.startswith("unknown variable"):
+            name = text.split(":", 1)[1].strip()
+            return (f'uses "{name}", which is not declared in "variables" '
+                    f'(declared: {", ".join(list(variables)[:30])}).')
+        return f"{text}; allowed: numbers, variables, + - * // %, comparisons, and/or/not, abs()."
+    except Exception as e:  # noqa: BLE001  (z3 sort errors etc.)
+        return f"cannot be translated: {e}"
+    return None
 
 
 # ----------------------------------------------------------------------------- solver
@@ -213,9 +415,12 @@ def present(problem: dict, ir: dict, result: dict) -> dict:
 def _attempt(problem: dict, trace: dict):
     """One formalisation attempt. Returns (ir, errors)."""
     raw_ir = formalize(problem)
-    ir = raw_ir
+    ir, fixes = repair_ir(raw_ir)
     errors = validate_ir(ir, problem)
-    trace["attempts"].append({"ir": raw_ir, "errors": errors})
+    entry = {"ir": raw_ir, "errors": errors}
+    if fixes:
+        entry.update({"repairs": fixes, "repaired_ir": ir})
+    trace["attempts"].append(entry)
     return ir, errors
 
 
