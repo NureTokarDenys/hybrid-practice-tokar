@@ -11,6 +11,8 @@ What was changed compared with the starter code:
        mistakes of small models ("X == 5 or 6", a condition inside "objective").
     3. solve(): ONE retry: the whole IR is written again with the list of errors.
        An invalid JSON answer (LLMError, e.g. a looping model) is also an error that gets the retry.
+    4. run_solver(): enumerates up to 10 solutions, so "unique" and "multiple" are told apart.
+       For status "none" the unsat core (conflicting constraints) is recorded for the failure analysis.
 
 See docs/ir.md for the IR format.
 """
@@ -377,13 +379,51 @@ def _check_expr(expr, conv, variables) -> Optional[str]:
 
 
 # ----------------------------------------------------------------------------- solver
-def run_solver(ir: dict) -> dict:
+def run_solver(ir: dict, limit: int = 10) -> dict:
     """Run Z3 on the IR. Returns {"status": ..., "solutions": [...], "objective": ...}.
 
-    TODO(team): with limit=1 the solver stops after the first solution, so it reports "unique" even when
-    several solutions exist. Think about what limit you need to tell "unique" from "multiple".
+    The starter code used limit=1 and therefore always said "unique". Here the solver enumerates up to
+    `limit` solutions, so "unique" and "multiple" can be told apart.
     """
-    return ir_solver.solve(solver_ir(ir), limit=1)
+    core = solver_ir(ir)
+    if core.get("objective"):
+        return ir_solver.solve(core, limit=limit)
+    zv, cons, _ = ir_solver.build(core)
+    proj = list(zv.values())
+    s = z3.Solver()
+    s.set("timeout", 60000)
+    s.add(*cons)
+    sols = []
+    while len(sols) < limit and s.check() == z3.sat:
+        m = s.model()
+        sol = {k: m.eval(v, model_completion=True).as_long() for k, v in zv.items()}
+        sols.append(sol)
+        s.add(z3.Or(*[x != m.eval(x, model_completion=True) for x in proj]))
+    status = "none" if not sols else ("unique" if len(sols) == 1 else "multiple")
+    out = {"status": status, "solutions": sols}
+    if status == "none":
+        out["unsat_core"] = unsat_core(ir)
+    return out
+
+
+def unsat_core(ir: dict) -> list:
+    """Which constraints conflict (for the failure analysis only; not used to change the answer)."""
+    try:
+        base = dict(solver_ir(ir), constraints=[])
+        zv, cons, conv = ir_solver.build(base)
+        s = z3.Solver()
+        s.set("timeout", 20000)
+        s.add(*cons)
+        tags = {}
+        for i, c in enumerate(ir.get("constraints", [])):
+            t = z3.Bool(f"c{i}")
+            tags[str(t)] = c
+            s.assert_and_track(ir_solver._as_bool(conv(ast.parse(c, mode="eval"))), t)
+        if s.check() == z3.unsat:
+            return [tags[str(t)] for t in s.unsat_core()]
+        return ["(the domains / all_different alone are contradictory)"]
+    except Exception as e:  # noqa: BLE001
+        return [f"(unsat core not available: {e})"]
 
 
 # ----------------------------------------------------------------------------- presentation
@@ -466,7 +506,10 @@ def _solve(problem: dict, trace: dict) -> dict:
         raise HybridError(f"solver rejected the IR: {e}") from e
     trace["solver"] = {"status": result["status"], "n_solutions": len(result["solutions"]),
                        "objective": result.get("objective"),
-                       "first_solution": result["solutions"][0] if result["solutions"] else None}
+                       "first_solution": result["solutions"][0] if result["solutions"] else None,
+                       "second_solution": result["solutions"][1] if len(result["solutions"]) > 1 else None}
+    if "unsat_core" in result:
+        trace["solver"]["unsat_core"] = result["unsat_core"]
 
     answer = present(problem, ir, result)
     return {"answer": answer, "trace": trace}
