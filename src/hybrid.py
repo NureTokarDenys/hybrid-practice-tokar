@@ -1,6 +1,6 @@
 """HYBRID (neuro-symbolic) pipeline:
 
-    problem text --(LLM formalizer)--> IR --(repair + validation)--> Z3 solver
+    problem text --(LLM formalizer)--> IR --(repair + validation, ONE retry with the errors)--> Z3 solver
                  --(presentation)--> answer
 
 What was changed compared with the starter code:
@@ -9,6 +9,8 @@ What was changed compared with the starter code:
     2. repair_ir() + validate_ir(): mechanical fixes (names with spaces/hyphens, '&&', '||', '=',
        impossible all_different), then a full check: domains, names, every constraint separately, typical
        mistakes of small models ("X == 5 or 6", a condition inside "objective").
+    3. solve(): ONE retry: the whole IR is written again with the list of errors.
+       An invalid JSON answer (LLMError, e.g. a looping model) is also an error that gets the retry.
 
 See docs/ir.md for the IR format.
 """
@@ -49,6 +51,7 @@ class IRModel(BaseModel):
 
 SOLVER_KEYS = ("variables", "all_different", "constraints", "objective")
 NUMBER_DOMAIN = [0, 1000]
+RETRY_TEMPERATURE = 0.4
 
 IR_SPEC = """IR format (JSON):
 {
@@ -158,10 +161,13 @@ def _ident(name: str) -> str:
 # ----------------------------------------------------------------------------- formalisation
 def formalize(problem: dict, feedback: Optional[str] = None) -> dict:
     """Ask the model for an IR encoding of the problem. `feedback` = error messages from a previous attempt."""
-    fb = f"\nYour previous encoding was rejected:\n{feedback}\nFix these problems.\n" if feedback else ""
+    fb = (f"\nA PREVIOUS ENCODING OF THIS PUZZLE WAS REJECTED.\n{feedback}\n"
+          f"Write the whole IR again, fixing every listed problem; keep the parts that were correct.\n") \
+        if feedback else ""
     prompt = FORMALIZER_PROMPT.format(ir_spec=IR_SPEC, rules=MODELLING_RULES, examples=FEW_SHOT,
                                       text=problem["text"], answer_format=problem["answer_format"], feedback=fb)
-    parsed, raw = llm.ask_json(prompt, IRModel, system=SYSTEM, temperature=0.0)
+    # the retry is sampled with a little temperature: at 0.0 the model tends to repeat the same IR
+    parsed, raw = llm.ask_json(prompt, IRModel, system=SYSTEM, temperature=RETRY_TEMPERATURE if feedback else 0.0)
     ir = parsed.model_dump(exclude_none=True)
     ir["conditions"] = [c["condition"] for c in ir["constraints"]]      # kept for the analysis only
     ir["constraints"] = [c["expr"] for c in ir["constraints"]]
@@ -412,29 +418,47 @@ def present(problem: dict, ir: dict, result: dict) -> dict:
 
 
 # ----------------------------------------------------------------------------- pipeline
-def _attempt(problem: dict, trace: dict):
-    """One formalisation attempt. Returns (ir, errors)."""
-    raw_ir = formalize(problem)
+def _attempt(problem: dict, feedback: Optional[str], trace: dict):
+    """One formalisation attempt. Returns (ir or None, errors)."""
+    entry = {"feedback": feedback} if feedback else {}
+    try:
+        raw_ir = formalize(problem, feedback)
+    except llm.LLMError as e:
+        msg = f"your answer was not valid IR JSON ({str(e)[:300]}). Keep the answer short."
+        entry.update({"ir": None, "errors": [msg], "raw_model_output": (e.raw or "")[:4000]})
+        trace["attempts"].append(entry)
+        return None, [msg]
     ir, fixes = repair_ir(raw_ir)
     errors = validate_ir(ir, problem)
-    entry = {"ir": raw_ir, "errors": errors}
+    entry.update({"ir": raw_ir, "errors": errors})
     if fixes:
         entry.update({"repairs": fixes, "repaired_ir": ir})
     trace["attempts"].append(entry)
     return ir, errors
 
 
+def _feedback(errors: list) -> str:
+    # the previous IR itself is NOT shown: a small model then tends to copy it unchanged;
+    # every message already quotes the expression it is about
+    return "\n".join(["Errors:"] + [f"- {e}" for e in errors])
+
+
 def solve(problem: dict) -> dict:
     """Returns {"answer": <Answer as dict>, "trace": {...}}. Raise HybridError if no answer can be produced."""
     trace = {"attempts": []}
-    return _solve(problem, trace)
+    try:
+        return _solve(problem, trace)
+    except HybridError as e:
+        e.trace = trace                                  # run.py stores it, so failed runs can be analysed
+        raise
 
 
 def _solve(problem: dict, trace: dict) -> dict:
-    ir, errors = _attempt(problem, trace)
-    # TODO: ONE retry with the errors as feedback
+    ir, errors = _attempt(problem, None, trace)
+    if errors:                                           # ONE retry: the whole IR is written again with the errors
+        ir, errors = _attempt(problem, _feedback(errors), trace)
     if errors:
-        raise HybridError("invalid IR: " + "; ".join(errors)[:1000])
+        raise HybridError("invalid IR after retry: " + "; ".join(errors)[:1000])
 
     try:
         result = run_solver(ir)
