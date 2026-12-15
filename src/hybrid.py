@@ -1,18 +1,27 @@
 """HYBRID (neuro-symbolic) pipeline:
 
-    problem text --(LLM formalizer)--> IR --(repair + validation, ONE retry with the errors)--> Z3 solver
-                 --(presentation)--> answer
+    problem text --(skeleton from the answer format)--+
+                 --(LLM formalizer: one constraint per condition)--> IR
+                 --(merge + repair + validation, ONE retry with the errors)--> Z3 solver
+                 --(deterministic decoder, LLM fallback)--> answer
 
 What was changed compared with the starter code:
-    1. FORMALIZER_PROMPT: general modelling rules + four worked examples (none from any problem set);
+    1. Skeleton. Whatever can be read from the answer format without understanding the puzzle is built by
+       code, not by the model: the answer variables, their domains, the numbering of answer words
+       ("labels") and, for position grids, one all_different group per category. The model only has to
+       translate the numbered conditions. This is generic code for answer shapes, not per-problem code.
+    2. FORMALIZER_PROMPT: general modelling rules + four worked examples (none from any problem set);
        the model returns every constraint together with the condition it encodes.
-    2. repair_ir() + validate_ir(): mechanical fixes (names with spaces/hyphens, '&&', '||', '=',
+    3. repair_ir() + validate_ir(): mechanical fixes (names with spaces/hyphens, '&&', '||', '=',
        impossible all_different), then a full check: domains, names, every constraint separately, typical
        mistakes of small models ("X == 5 or 6", a condition inside "objective").
-    3. solve(): ONE retry: the whole IR is written again with the list of errors.
+    4. solve(): ONE retry: the whole IR is written again with the list of errors.
        An invalid JSON answer (LLMError, e.g. a looping model) is also an error that gets the retry.
-    4. run_solver(): enumerates up to 10 solutions, so "unique" and "multiple" are told apart.
+    5. run_solver(): enumerates up to 10 solutions, counted on the ANSWER variables, so "unique" and
+       "multiple" are told apart and helper variables cannot create a fake "multiple".
        For status "none" the unsat core (conflicting constraints) is recorded for the failure analysis.
+    6. present(): deterministic decoder for the answer shapes key -> number, key -> word and
+       position -> {category: value}; the LLM presenter is kept only as a fallback.
 
 See docs/ir.md for the IR format.
 """
@@ -61,7 +70,7 @@ IR_SPEC = """IR format (JSON):
   "all_different": [["<name>", ...], ...],                                 groups whose values must all differ
   "constraints": [{"condition": "<condition text>", "expr": "<expression>"}, ...]   every expr must be true
   "objective": {"maximize": "<expression>"} or {"minimize": "<expression>"}  ONLY if the puzzle asks for a best value
-  "labels": {"<number>": "<answer word>", ...}                             the answer word of every number
+  "labels": {"<number>": "<answer word>", ...}                             copy them from "Variables to use"
 }
 Expressions may use: integer numbers, variable names, + - * // %, == != < <= > >=, and, or, not, abs(), parentheses.
 Inside arithmetic a comparison counts as 1 (true) or 0 (false), e.g. "(A == 1) + (B == 1) == 1".
@@ -70,9 +79,8 @@ Never put text in quotes inside an expression: everything is a number. Write "(X
 SYSTEM = "You translate logic puzzles into a formal constraint representation. You answer only with JSON."
 
 MODELLING_RULES = """How to encode (general rules):
-R1. One integer variable for every key of the answer format, named exactly like the key. You may add helper variables.
-R2. Answer words get numbers 1, 2, 3, ... in the order of the answer format; write them in "labels".
-    Two-valued roles: 1 = knight / truth-teller, 0 = knave / liar.
+R1. Start from "Variables to use": copy those variables, domains and labels exactly. You may add helper variables.
+R2. Words are numbered as the labels say. Two-valued roles: 1 = knight / truth-teller, 0 = knave / liar.
 R3. Days with several slots: slot numbers go day by day (see the labels). With P slots per day
     the day of X is (X - 1) // P and the part of the day is (X - 1) % P (0 = the first part).
     "same day": (X - 1) // P == (Y - 1) // P          "on an earlier day": (X - 1) // P < (Y - 1) // P
@@ -92,6 +100,7 @@ FEW_SHOT = r"""Example 1.
 Puzzle: Five lectures - Algebra, Biology, Chemistry, Drawing and Ethics - are held on Tuesday and Wednesday. Each day has three slots: first, second and third (6 slots), so one slot stays free.
 1. Ethics is the last lecture of the week. 2. Chemistry is in the slot directly after Algebra, on the same day.
 3. Drawing is on an earlier day than Biology. 4. Algebra is in a first slot.
+Variables to use: {"variables": {"Algebra": [1, 6], "Biology": [1, 6], "Chemistry": [1, 6], "Drawing": [1, 6], "Ethics": [1, 6]}, "labels": {"1": "Tue first", "2": "Tue second", "3": "Tue third", "4": "Wed first", "5": "Wed second", "6": "Wed third"}}
 IR:
 {"variables": {"Algebra": [1, 6], "Biology": [1, 6], "Chemistry": [1, 6], "Drawing": [1, 6], "Ethics": [1, 6]},
  "all_different": [["Algebra", "Biology", "Chemistry", "Drawing", "Ethics"]],
@@ -104,6 +113,7 @@ IR:
 
 Example 2.
 Puzzle: Knights always tell the truth, knaves always lie. Ada says: "Bo is a knave." Bo says: "Ada and I are both knights." Cy says: "At least two of us three are knights."
+Variables to use: {"variables": {"Ada": [0, 1], "Bo": [0, 1], "Cy": [0, 1]}, "labels": {"1": "knight", "0": "knave"}}
 IR:
 {"variables": {"Ada": [0, 1], "Bo": [0, 1], "Cy": [0, 1]},
  "constraints": [
@@ -115,6 +125,7 @@ IR:
 Example 3.
 Puzzle: Olek, Pavlo and Rita live in houses 1 to 3 in a row; house 1 is on the left. Each has a different pet: a cat, a dog or a parrot.
 1. The cat owner lives directly to the left of Rita. 2. Pavlo lives in house 3. 3. Olek does not own the parrot. 4. The dog lives in house 3.
+Variables to use: {"variables": {"Olek": [1, 3], "Pavlo": [1, 3], "Rita": [1, 3], "cat": [1, 3], "dog": [1, 3], "parrot": [1, 3]}, "all_different": [["Olek", "Pavlo", "Rita"], ["cat", "dog", "parrot"]]}
 IR:
 {"variables": {"Olek": [1, 3], "Pavlo": [1, 3], "Rita": [1, 3], "cat": [1, 3], "dog": [1, 3], "parrot": [1, 3]},
  "all_different": [["Olek", "Pavlo", "Rita"], ["cat", "dog", "parrot"]],
@@ -126,6 +137,7 @@ IR:
 
 Example 4.
 Puzzle: Ivo, Jan and Kim picked 12 apples together. Each picked at least 2 apples and no two picked the same number. Ivo picked more than Kim. Kim picked at most 3.
+Variables to use: {"variables": {"Ivo": [0, 1000], "Jan": [0, 1000], "Kim": [0, 1000]}}
 IR:
 {"variables": {"Ivo": [0, 1000], "Jan": [0, 1000], "Kim": [0, 1000]},
  "all_different": [["Ivo", "Jan", "Kim"]],
@@ -146,12 +158,20 @@ FORMALIZER_PROMPT = """Translate the puzzle below into the IR format. Do not sol
 Now the real task.
 Puzzle:
 {text}
-Answer format: {answer_format}
+Variables to use: {skeleton}
 {feedback}
 Answer with the IR JSON only."""
 
 
-# ----------------------------------------------------------------------------- helpers
+# ----------------------------------------------------------------------------- answer format -> skeleton
+def _norm(s: Any) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(s).lower())
+
+
+def _quoted(s: str) -> list:
+    return re.findall(r'"([^"]+)"', s)
+
+
 def _ident(name: str) -> str:
     """'Wrap-up' -> 'Wrap_up', 'guitar case' -> 'guitar_case'."""
     s = re.sub(r"[^A-Za-z0-9_]+", "_", str(name).strip()).strip("_")
@@ -160,14 +180,71 @@ def _ident(name: str) -> str:
     return s
 
 
+def parse_answer_format(fmt: str) -> Optional[dict]:
+    """Recognise the common answer shapes. Returns a description or None."""
+    m = re.search(r'keys are ((?:"[^"]+"[,\s]*(?:and\s+)?)+)and whose values are objects with the keys '
+                  r'((?:"[^"]+"[,\s]*(?:and\s+)?)+)', fmt)
+    if m:
+        positions, cats = _quoted(m.group(1)), _quoted(m.group(2))
+        values, tail = {}, fmt[m.end():]
+        for cat in cats:
+            mm = re.search(re.escape(cat) + r'\s*:\s*((?:"[^"]+"[,\s]*(?:and\s+|or\s+)?)+)', tail)
+            if not mm:
+                return None
+            values[cat] = _quoted(mm.group(1))
+        if not all(p.strip().lstrip("-").isdigit() for p in positions):
+            return None
+        return {"kind": "grid", "positions": positions, "categories": values}
+    m = re.search(r'each of ((?:"[^"]+"[,\s]*(?:and\s+)?)+)\s*to\s+(.*)', fmt, re.S)
+    if m:
+        keys, rest = _quoted(m.group(1)), m.group(2)
+        words = _quoted(rest)
+        if not words and re.search(r"\b(integer|number|count|age|amount)\b", rest, re.I):
+            return {"kind": "numbers", "keys": keys}
+        if words:
+            return {"kind": "words", "keys": keys, "words": words}
+    return None
+
+
+def make_skeleton(problem: dict) -> Optional[dict]:
+    """The part of the IR that follows from the answer format alone (no understanding of the puzzle)."""
+    shape = parse_answer_format(problem["answer_format"])
+    if not shape:
+        return None
+    if shape["kind"] == "numbers":
+        return {"variables": {_ident(k): list(NUMBER_DOMAIN) for k in shape["keys"]}, "fixed_domains": False}
+    if shape["kind"] == "words":
+        words = shape["words"]
+        if len(words) == 2:                                   # two-valued answer: boolean, 1 = first word
+            dom, labels = [0, 1], {"1": words[0], "0": words[1]}
+        else:
+            dom, labels = [1, len(words)], {str(i + 1): w for i, w in enumerate(words)}
+        return {"variables": {_ident(k): list(dom) for k in shape["keys"]}, "labels": labels}
+    pos = sorted(int(p) for p in shape["positions"])
+    dom = [pos[0], pos[-1]]
+    variables, groups = {}, []
+    for vals in shape["categories"].values():
+        groups.append([_ident(v) for v in vals])
+        for v in vals:
+            variables[_ident(v)] = list(dom)
+    sk = {"variables": variables}
+    if all(len(g) == len(pos) for g in groups):                # N values for N positions: a permutation
+        sk["all_different"] = groups
+    return sk
+
+
 # ----------------------------------------------------------------------------- formalisation
 def formalize(problem: dict, feedback: Optional[str] = None) -> dict:
     """Ask the model for an IR encoding of the problem. `feedback` = error messages from a previous attempt."""
+    skeleton = make_skeleton(problem)
+    shown = {k: v for k, v in (skeleton or {}).items() if k != "fixed_domains"}
+    sk_text = json.dumps(shown, ensure_ascii=False) if skeleton else \
+        "(choose them yourself; answer format: " + problem["answer_format"] + ")"
     fb = (f"\nA PREVIOUS ENCODING OF THIS PUZZLE WAS REJECTED.\n{feedback}\n"
           f"Write the whole IR again, fixing every listed problem; keep the parts that were correct.\n") \
         if feedback else ""
     prompt = FORMALIZER_PROMPT.format(ir_spec=IR_SPEC, rules=MODELLING_RULES, examples=FEW_SHOT,
-                                      text=problem["text"], answer_format=problem["answer_format"], feedback=fb)
+                                      text=problem["text"], skeleton=sk_text, feedback=fb)
     # the retry is sampled with a little temperature: at 0.0 the model tends to repeat the same IR
     parsed, raw = llm.ask_json(prompt, IRModel, system=SYSTEM, temperature=RETRY_TEMPERATURE if feedback else 0.0)
     ir = parsed.model_dump(exclude_none=True)
@@ -176,7 +253,7 @@ def formalize(problem: dict, feedback: Optional[str] = None) -> dict:
     return ir
 
 
-# ----------------------------------------------------------------------------- repair, validation
+# ----------------------------------------------------------------------------- merge, repair, validation
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _RESERVED = set(keyword.kwlist) | {"abs"}
 
@@ -201,23 +278,44 @@ def _rename(ir: dict, renames: dict) -> None:
         ir["objective"] = {k: sub(v) for k, v in ir["objective"].items()}
 
 
-def repair_ir(ir: dict) -> tuple[dict, list]:
-    """Mechanical, meaning-preserving fixes. Returns (new_ir, list of fixes)."""
+def repair_ir(ir: dict, skeleton: Optional[dict] = None) -> tuple[dict, list]:
+    """Mechanical, meaning-preserving fixes + merge with the skeleton. Returns (new_ir, list of fixes)."""
     fixes, ir = [], json.loads(json.dumps(ir))
     ir.setdefault("variables", {})
     if not isinstance(ir["variables"], dict):
         return ir, fixes
-    # 1. names that are not identifiers ("Wrap-up", "guitar case")
+    # 1. names that are not identifiers, or that differ from a skeleton name only in spelling
+    sk_vars = (skeleton or {}).get("variables", {})
+    sk_by_norm = {_norm(k): k for k in sk_vars}
     renames = {}
     for name in list(ir["variables"]):
-        if not _IDENT.match(name):
+        target = sk_by_norm.get(_norm(name))
+        if target and target != name and target not in ir["variables"]:
+            renames[name] = target
+        elif not _IDENT.match(name):
             new = _ident(name)
             if new and new not in ir["variables"] and new not in renames.values():
                 renames[name] = new
     if renames:
         _rename(ir, renames)
         fixes.append(f"renamed variables {renames}")
-    # 2. an all_different group with more variables than values can never hold (e.g. knights in [0, 1])
+    # 2. skeleton: domains, missing variables, labels, all_different groups
+    if skeleton:
+        for name, dom in sk_vars.items():
+            if name in ir["variables"] and not skeleton.get("fixed_domains", True):
+                continue                                     # numbers: the model's bounds come from the text
+            if ir["variables"].get(name) != dom:
+                fixes.append(f"domain of {name}: {ir['variables'].get(name)} -> {dom} (from the answer format)")
+                ir["variables"][name] = dom
+        if skeleton.get("labels") and ir.get("labels") != skeleton["labels"]:
+            fixes.append(f"labels {ir.get('labels')} -> {skeleton['labels']} (from the answer format)")
+            ir["labels"] = skeleton["labels"]
+        have = {frozenset(g) for g in ir.get("all_different", []) if isinstance(g, list)}
+        for g in skeleton.get("all_different", []):
+            if frozenset(g) not in have:
+                ir.setdefault("all_different", []).append(g)
+                fixes.append(f"added all_different {g} (from the answer format)")
+    # 2b. an all_different group with more variables than values can never hold (e.g. knights in [0, 1])
     kept = []
     for g in ir.get("all_different", []) or []:
         sizes = [_domain_size(ir["variables"].get(x)) for x in g] if isinstance(g, list) else [None]
@@ -378,18 +476,67 @@ def _check_expr(expr, conv, variables) -> Optional[str]:
     return None
 
 
+# ----------------------------------------------------------------------------- answer decoding
+def make_decoder(problem: dict, ir: dict):
+    """Returns (decode(assignment) -> solution dict, answer variables) or (None, None)."""
+    shape = parse_answer_format(problem["answer_format"])
+    if not shape:
+        return None, None
+    by_norm = {_norm(v): v for v in ir["variables"]}
+    labels = {str(k).strip(): str(v) for k, v in (ir.get("labels") or {}).items()}
+
+    if shape["kind"] == "numbers":
+        vars_ = [by_norm.get(_norm(k)) for k in shape["keys"]]
+        if None in vars_:
+            return None, None
+        return (lambda a: {k: a[v] for k, v in zip(shape["keys"], vars_)}), set(vars_)
+
+    if shape["kind"] == "words":
+        keys, words = shape["keys"], shape["words"]
+        allowed = {_norm(w): w for w in words}
+        key_vars = [by_norm.get(_norm(k)) for k in keys]
+        if None not in key_vars:                                   # KEY -> number of a word
+            def word_of(var, v):
+                if str(v) in labels and _norm(labels[str(v)]) in allowed:
+                    return allowed[_norm(labels[str(v)])]
+                raise KeyError(f"no word for {var} = {v}")
+            return (lambda a: {k: word_of(v, a[v]) for k, v in zip(keys, key_vars)}), set(key_vars)
+        return None, None
+
+    if shape["kind"] == "grid":                                    # position -> {category: value}
+        cat_vars = {}
+        for cat, vals in shape["categories"].items():
+            vs = [by_norm.get(_norm(x)) for x in vals]
+            if None in vs:
+                return None, None
+            cat_vars[cat] = list(zip(vals, vs))
+
+        def grid(a):
+            out = {p: {} for p in shape["positions"]}
+            for cat, pairs in cat_vars.items():
+                for val, var in pairs:
+                    p = str(a[var])
+                    if p not in out or cat in out[p]:
+                        raise KeyError(f"position {p} for {cat} is invalid or taken twice")
+                    out[p][cat] = val
+            return out
+        return grid, {v for pairs in cat_vars.values() for _, v in pairs}
+    return None, None
+
+
 # ----------------------------------------------------------------------------- solver
-def run_solver(ir: dict, limit: int = 10) -> dict:
+def run_solver(ir: dict, answer_vars: Optional[set] = None, limit: int = 10) -> dict:
     """Run Z3 on the IR. Returns {"status": ..., "solutions": [...], "objective": ...}.
 
     The starter code used limit=1 and therefore always said "unique". Here the solver enumerates up to
-    `limit` solutions, so "unique" and "multiple" can be told apart.
+    `limit` solutions. Solutions are counted on the ANSWER variables only: two assignments that differ
+    only in a helper variable give the same answer and must not turn "unique" into "multiple".
     """
     core = solver_ir(ir)
     if core.get("objective"):
         return ir_solver.solve(core, limit=limit)
     zv, cons, _ = ir_solver.build(core)
-    proj = list(zv.values())
+    proj = [zv[v] for v in zv if not answer_vars or v in answer_vars] or list(zv.values())
     s = z3.Solver()
     s.set("timeout", 60000)
     s.add(*cons)
@@ -442,19 +589,27 @@ Solver assignment (variable -> value):
 {answer_format}"""
 
 
-def present(problem: dict, ir: dict, result: dict) -> dict:
-    """Turn the solver result into the required answer format.
+def present(problem: dict, ir: dict, result: dict, decoder=None) -> tuple[dict, str]:
+    """Turn the solver result into the required answer format. Returns (answer, method).
 
-    The model translates the assignment. Status and objective are always taken from the solver.
+    Status and objective are always taken from the solver. The solution is produced by deterministic code
+    when the answer shape is recognised; otherwise the language model translates the assignment (fallback).
     """
     status = result["status"]
     if status == "none":
-        return Answer(status="none").model_dump()
+        return Answer(status="none").model_dump(), "none"
+    first = result["solutions"][0]
+    if decoder is not None:
+        try:
+            return Answer(status=status, solution=decoder(first), objective=result.get("objective")).model_dump(), \
+                "deterministic"
+        except (KeyError, ValueError, TypeError):
+            pass
     prompt = PRESENT_PROMPT.format(text=problem["text"], ir=json.dumps(solver_ir(ir), ensure_ascii=False),
-                                   assignment=json.dumps(result["solutions"][0], ensure_ascii=False),
+                                   assignment=json.dumps(first, ensure_ascii=False),
                                    answer_format=problem["answer_format"])
     parsed, raw = llm.ask_json(prompt, Answer)
-    return Answer(status=status, solution=parsed.solution, objective=result.get("objective")).model_dump()
+    return Answer(status=status, solution=parsed.solution, objective=result.get("objective")).model_dump(), "llm"
 
 
 # ----------------------------------------------------------------------------- pipeline
@@ -468,7 +623,7 @@ def _attempt(problem: dict, feedback: Optional[str], trace: dict):
         entry.update({"ir": None, "errors": [msg], "raw_model_output": (e.raw or "")[:4000]})
         trace["attempts"].append(entry)
         return None, [msg]
-    ir, fixes = repair_ir(raw_ir)
+    ir, fixes = repair_ir(raw_ir, make_skeleton(problem))
     errors = validate_ir(ir, problem)
     entry.update({"ir": raw_ir, "errors": errors})
     if fixes:
@@ -500,16 +655,19 @@ def _solve(problem: dict, trace: dict) -> dict:
     if errors:
         raise HybridError("invalid IR after retry: " + "; ".join(errors)[:1000])
 
+    decoder, answer_vars = make_decoder(problem, ir)
     try:
-        result = run_solver(ir)
+        result = run_solver(ir, answer_vars)
     except ValueError as e:                              # the solver rejected the IR
         raise HybridError(f"solver rejected the IR: {e}") from e
     trace["solver"] = {"status": result["status"], "n_solutions": len(result["solutions"]),
                        "objective": result.get("objective"),
+                       "answer_variables": sorted(answer_vars) if answer_vars else None,
                        "first_solution": result["solutions"][0] if result["solutions"] else None,
                        "second_solution": result["solutions"][1] if len(result["solutions"]) > 1 else None}
     if "unsat_core" in result:
         trace["solver"]["unsat_core"] = result["unsat_core"]
 
-    answer = present(problem, ir, result)
+    answer, method = present(problem, ir, result, decoder)
+    trace["presentation"] = method
     return {"answer": answer, "trace": trace}
