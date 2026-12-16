@@ -1,0 +1,219 @@
+{
+ "problem": "H1",
+ "pipeline": "hybrid",
+ "run": 1,
+ "model": "qwen2.5:3b",
+ "timestamp": "2026-12-15T14:03:22",
+ "answer": {
+  "status": "unique",
+  "solution": {
+   "Kickoff": "Mon morning",
+   "Hiring": "Mon afternoon",
+   "Architecture": "Tue morning",
+   "Demo": "Tue afternoon",
+   "Marketing": "Wed morning",
+   "Legal": "Wed afternoon",
+   "Wrap-up": "Thu afternoon"
+  },
+  "objective": null
+ },
+ "trace": {
+  "attempts": [
+   {
+    "ir": {
+     "variables": {
+      "Kickoff": [
+       1,
+       8
+      ],
+      "Hiring": [
+       1,
+       8
+      ],
+      "Architecture": [
+       1,
+       8
+      ],
+      "Demo": [
+       1,
+       8
+      ],
+      "Marketing": [
+       1,
+       8
+      ],
+      "Legal": [
+       1,
+       8
+      ],
+      "Wrap_up": [
+       1,
+       8
+      ]
+     },
+     "all_different": [
+      [
+       "Kickoff",
+       "Hiring",
+       "Architecture",
+       "Demo",
+       "Marketing",
+       "Legal",
+       "Wrap_up"
+      ]
+     ],
+     "constraints": [
+      "Kickoff == 1",
+      "Wrap_up == 8 and part(Wrap_up) == 1",
+      "same_day(Architecture, Demo) and part(Architecture) == 0",
+      "day(Legal) == day(Architecture) + 1",
+      "same_day(Marketing, Legal)",
+      "part(Legal) == 1",
+      "part(Hiring) == 1 and day(Hiring) < day(Demo)"
+     ],
+     "labels": {
+      "1": "Mon morning",
+      "2": "Mon afternoon",
+      "3": "Tue morning",
+      "4": "Tue afternoon",
+      "5": "Wed morning",
+      "6": "Wed afternoon",
+      "7": "Thu morning",
+      "8": "Thu afternoon"
+     },
+     "conditions": [
+      "1. Kickoff is the first meeting of the week.",
+      "2. Wrap-up is the last meeting of the week, and it is held in an afternoon slot.",
+      "3. Architecture and Demo take place on the same day; Architecture is in the morning.",
+      "4. Legal takes place on the day after Architecture.",
+      "5. Marketing takes place on the same day as Legal.",
+      "6. Legal is held in an afternoon slot.",
+      "7. Hiring is held in an afternoon slot, on an earlier day than Demo."
+     ]
+    },
+    "errors": [],
+    "warnings": [],
+    "repairs": [
+     "rewrote constraint 'Wrap_up == 8 and part(Wrap_up) == 1' -> 'Wrap_up == 8 and (Wrap_up - 1) % 2 == 1'",
+     "rewrote constraint 'same_day(Architecture, Demo) and part(Architecture) == 0' -> '(Architecture - 1) // 2 == (Demo - 1) // 2 and (Architecture - 1) % 2 == 0'",
+     "rewrote constraint 'day(Legal) == day(Architecture) + 1' -> '(Legal - 1) // 2 == (Architecture - 1) // 2 + 1'",
+     "rewrote constraint 'same_day(Marketing, Legal)' -> '(Marketing - 1) // 2 == (Legal - 1) // 2'",
+     "rewrote constraint 'part(Legal) == 1' -> '(Legal - 1) % 2 == 1'",
+     "rewrote constraint 'part(Hiring) == 1 and day(Hiring) < day(Demo)' -> '(Hiring - 1) % 2 == 1 and (Hiring - 1) // 2 < (Demo - 1) // 2'"
+    ],
+    "repaired_ir": {
+     "variables": {
+      "Kickoff": [
+       1,
+       8
+      ],
+      "Hiring": [
+       1,
+       8
+      ],
+      "Architecture": [
+       1,
+       8
+      ],
+      "Demo": [
+       1,
+       8
+      ],
+      "Marketing": [
+       1,
+       8
+      ],
+      "Legal": [
+       1,
+       8
+      ],
+      "Wrap_up": [
+       1,
+       8
+      ]
+     },
+     "all_different": [
+      [
+       "Kickoff",
+       "Hiring",
+       "Architecture",
+       "Demo",
+       "Marketing",
+       "Legal",
+       "Wrap_up"
+      ]
+     ],
+     "constraints": [
+      "Kickoff == 1",
+      "Wrap_up == 8 and (Wrap_up - 1) % 2 == 1",
+      "(Architecture - 1) // 2 == (Demo - 1) // 2 and (Architecture - 1) % 2 == 0",
+      "(Legal - 1) // 2 == (Architecture - 1) // 2 + 1",
+      "(Marketing - 1) // 2 == (Legal - 1) // 2",
+      "(Legal - 1) % 2 == 1",
+      "(Hiring - 1) % 2 == 1 and (Hiring - 1) // 2 < (Demo - 1) // 2"
+     ],
+     "labels": {
+      "1": "Mon morning",
+      "2": "Mon afternoon",
+      "3": "Tue morning",
+      "4": "Tue afternoon",
+      "5": "Wed morning",
+      "6": "Wed afternoon",
+      "7": "Thu morning",
+      "8": "Thu afternoon"
+     },
+     "conditions": [
+      "1. Kickoff is the first meeting of the week.",
+      "2. Wrap-up is the last meeting of the week, and it is held in an afternoon slot.",
+      "3. Architecture and Demo take place on the same day; Architecture is in the morning.",
+      "4. Legal takes place on the day after Architecture.",
+      "5. Marketing takes place on the same day as Legal.",
+      "6. Legal is held in an afternoon slot.",
+      "7. Hiring is held in an afternoon slot, on an earlier day than Demo."
+     ],
+     "slots": {
+      "per_day": 2,
+      "day": {
+       "0": "Mon",
+       "1": "Tue",
+       "2": "Wed",
+       "3": "Thu"
+      },
+      "part": {
+       "0": "morning",
+       "1": "afternoon"
+      }
+     }
+    }
+   }
+  ],
+  "solver": {
+   "status": "unique",
+   "n_solutions": 1,
+   "objective": null,
+   "answer_variables": [
+    "Architecture",
+    "Demo",
+    "Hiring",
+    "Kickoff",
+    "Legal",
+    "Marketing",
+    "Wrap_up"
+   ],
+   "first_solution": {
+    "Kickoff": 1,
+    "Hiring": 2,
+    "Architecture": 3,
+    "Demo": 4,
+    "Marketing": 5,
+    "Legal": 6,
+    "Wrap_up": 8
+   },
+   "second_solution": null
+  },
+  "presentation": "deterministic"
+ },
+ "error": null,
+ "seconds": 11.0,
+ "llm_calls": 1
+}

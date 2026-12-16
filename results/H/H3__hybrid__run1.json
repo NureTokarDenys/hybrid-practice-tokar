@@ -1,0 +1,175 @@
+{
+ "problem": "H3",
+ "pipeline": "hybrid",
+ "run": 1,
+ "model": "qwen2.5:3b",
+ "timestamp": "2026-12-15T14:04:52",
+ "answer": {
+  "status": "unique",
+  "solution": {
+   "Bohdan": 2,
+   "Vira": 1,
+   "Hlib": 3,
+   "Daryna": 4
+  },
+  "objective": null
+ },
+ "trace": {
+  "attempts": [
+   {
+    "ir": {
+     "variables": {
+      "Bohdan": [
+       0,
+       1000
+      ],
+      "Vira": [
+       0,
+       1000
+      ],
+      "Hlib": [
+       0,
+       1000
+      ],
+      "Daryna": [
+       0,
+       1000
+      ]
+     },
+     "all_different": [
+      [
+       "Bohdan",
+       "Vira",
+       "Hlib",
+       "Daryna"
+      ]
+     ],
+     "constraints": [
+      "Bohdan <= 2",
+      "Vira < Hlib",
+      "Hlib <= Daryna",
+      "Daryna >= 4",
+      "Bohdan > Vira"
+     ],
+     "conditions": [
+      "1. Bohdan fixed no more than 2 bugs.",
+      "2. Vira fixed fewer bugs than Hlib.",
+      "3. Hlib fixed at most as many bugs as Daryna.",
+      "4. Daryna fixed not fewer than 4 bugs.",
+      "5. Bohdan fixed more bugs than Vira."
+     ]
+    },
+    "errors": [],
+    "warnings": [
+     "the fact \"Each of them fixed at least one bug, and no two of them fixed the same number of bugs\" (number 1) is not encoded in any constraint: add it as a new constraint. e.g. Bohdan >= 1 and Vira >= 1 and Hlib >= 1 and Daryna >= 1",
+     "the fact \"Four developers — Bohdan, Vira, Hlib and Daryna — together fixed 10 bugs\" (number 10) is not encoded in any constraint: add it as a new constraint. e.g. Bohdan + Vira + Hlib + Daryna == 10"
+    ]
+   },
+   {
+    "kind": "patch",
+    "feedback": "the fact \"Each of them fixed at least one bug, and no two of them fixed the same number of bugs\" (number 1) is not encoded in any constraint: add it as a new constraint. e.g. Bohdan >= 1 and Vira >= 1 and Hlib >= 1 and Daryna >= 1\nthe fact \"Four developers — Bohdan, Vira, Hlib and Daryna — together fixed 10 bugs\" (number 10) is not encoded in any constraint: add it as a new constraint. e.g. Bohdan + Vira + Hlib + Daryna == 10",
+    "rejected_fixes": [
+     {
+      "number": 1,
+      "expr": "Bohdan >= 1 and Vira >= 1 and Hlib >= 1 and Daryna >= 1"
+     },
+     {
+      "number": 2,
+      "expr": "Bohdan + Vira + Hlib + Daryna == 10"
+     }
+    ],
+    "patch": {
+     "fixes": [
+      {
+       "number": 1,
+       "expr": "Bohdan >= 1 and Vira >= 1 and Hlib >= 1 and Daryna >= 1"
+      },
+      {
+       "number": 2,
+       "expr": "Bohdan + Vira + Hlib + Daryna == 10"
+      }
+     ],
+     "new": [
+      {
+       "condition": "Each of them fixed at least one bug, and no two of them fixed the same number of bugs",
+       "expr": "Bohdan >= 1 and Vira >= 1 and Hlib >= 1 and Daryna >= 1 and Bohdan != Vira and Bohdan != Hlib and Bohdan != Daryna and Vira != Hlib and Vira != Daryna and Hlib != Daryna"
+      }
+     ]
+    },
+    "ir": {
+     "variables": {
+      "Bohdan": [
+       0,
+       1000
+      ],
+      "Vira": [
+       0,
+       1000
+      ],
+      "Hlib": [
+       0,
+       1000
+      ],
+      "Daryna": [
+       0,
+       1000
+      ]
+     },
+     "all_different": [
+      [
+       "Bohdan",
+       "Vira",
+       "Hlib",
+       "Daryna"
+      ]
+     ],
+     "constraints": [
+      "Bohdan <= 2",
+      "Vira < Hlib",
+      "Hlib <= Daryna",
+      "Daryna >= 4",
+      "Bohdan > Vira",
+      "Bohdan >= 1 and Vira >= 1 and Hlib >= 1 and Daryna >= 1",
+      "Bohdan + Vira + Hlib + Daryna == 10",
+      "Bohdan >= 1 and Vira >= 1 and Hlib >= 1 and Daryna >= 1 and Bohdan != Vira and Bohdan != Hlib and Bohdan != Daryna and Vira != Hlib and Vira != Daryna and Hlib != Daryna"
+     ],
+     "conditions": [
+      "1. Bohdan fixed no more than 2 bugs.",
+      "2. Vira fixed fewer bugs than Hlib.",
+      "3. Hlib fixed at most as many bugs as Daryna.",
+      "4. Daryna fixed not fewer than 4 bugs.",
+      "5. Bohdan fixed more bugs than Vira.",
+      "(added from a rejected fix)",
+      "(added from a rejected fix)",
+      "Each of them fixed at least one bug, and no two of them fixed the same number of bugs"
+     ]
+    },
+    "errors": [],
+    "warnings": []
+   }
+  ],
+  "used_attempt": 2,
+  "solver": {
+   "status": "unique",
+   "n_solutions": 1,
+   "objective": null,
+   "answer_variables": [
+    "Bohdan",
+    "Daryna",
+    "Hlib",
+    "Vira"
+   ],
+   "first_solution": {
+    "Bohdan": 2,
+    "Vira": 1,
+    "Hlib": 3,
+    "Daryna": 4
+   },
+   "second_solution": null
+  },
+  "presentation": "deterministic"
+ },
+ "error": null,
+ "seconds": 13.2,
+ "llm_calls": 2
+}

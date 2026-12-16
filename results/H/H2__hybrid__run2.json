@@ -1,0 +1,393 @@
+{
+ "problem": "H2",
+ "pipeline": "hybrid",
+ "run": 2,
+ "model": "qwen2.5:3b",
+ "timestamp": "2026-12-15T14:04:08",
+ "answer": {
+  "status": "multiple",
+  "solution": {
+   "1": {
+    "Name": "Tsvitana",
+    "Destination": "Kyiv",
+    "Luggage": "guitar case",
+    "Book": "thriller"
+   },
+   "2": {
+    "Name": "Kharyton",
+    "Destination": "Lviv",
+    "Luggage": "backpack",
+    "Book": "poetry"
+   },
+   "3": {
+    "Name": "Ustyna",
+    "Destination": "Uzhhorod",
+    "Luggage": "suitcase",
+    "Book": "history"
+   },
+   "4": {
+    "Name": "Filip",
+    "Destination": "Dnipro",
+    "Luggage": "duffel bag",
+    "Book": "fantasy"
+   }
+  },
+  "objective": null
+ },
+ "trace": {
+  "attempts": [
+   {
+    "ir": {
+     "variables": {
+      "Ustyna": [
+       1,
+       4
+      ],
+      "Filip": [
+       1,
+       4
+      ],
+      "Kharyton": [
+       1,
+       4
+      ],
+      "Tsvitana": [
+       1,
+       4
+      ],
+      "Kyiv": [
+       1,
+       4
+      ],
+      "Lviv": [
+       1,
+       4
+      ],
+      "Dnipro": [
+       1,
+       4
+      ],
+      "Uzhhorod": [
+       1,
+       4
+      ],
+      "suitcase": [
+       1,
+       4
+      ],
+      "backpack": [
+       1,
+       4
+      ],
+      "guitar_case": [
+       1,
+       4
+      ],
+      "duffel_bag": [
+       1,
+       4
+      ],
+      "thriller": [
+       1,
+       4
+      ],
+      "poetry": [
+       1,
+       4
+      ],
+      "history": [
+       1,
+       4
+      ],
+      "fantasy": [
+       1,
+       4
+      ]
+     },
+     "all_different": [
+      [
+       "Ustyna",
+       "Filip",
+       "Kharyton",
+       "Tsvitana"
+      ],
+      [
+       "Kyiv",
+       "Lviv",
+       "Dnipro",
+       "Uzhhorod"
+      ],
+      [
+       "suitcase",
+       "backpack",
+       "guitar_case",
+       "duffel_bag"
+      ],
+      [
+       "thriller",
+       "poetry",
+       "history",
+       "fantasy"
+      ]
+     ],
+     "constraints": [
+      "fantasy == (Ustyna + Filip + Kharyton + Tsvitana) and history == (Ustyna + Filip + Kharyton + Tsvitana) and abs(Ustyna - history) == 1 and abs(Filip - history) == 1 and abs(Kharyton - history) == 1 and abs(Tsvitana - history) == 1 and abs(Ustyna - fantasy) == 1 and abs(Filip - fantasy) == 1 and abs(Kharyton - fantasy) == 1 and abs(Tsvitana - fantasy) == 1",
+      "Kharyton == 2",
+      "abs(Tsvitana - backpack) == 1",
+      "abs(Tsvitana - Kyiv) <= 1",
+      "suitcase == 3",
+      "abs(Ustyna - Dnipro) == 1",
+      "abs(Lviv - guitar_case) <= 1",
+      "Kharyton == poetry",
+      "abs(Kharyton - Kyiv) == 1",
+      "abs(thriller - Lviv) == 1"
+     ],
+     "labels": {
+      "1": "Ustyna",
+      "2": "Kharyton",
+      "3": "suitcase",
+      "4": "backpack",
+      "5": "guitar_case",
+      "6": "duffel_bag",
+      "7": "thriller",
+      "8": "poetry",
+      "9": "history",
+      "10": "fantasy"
+     },
+     "conditions": [
+      "1. The person who reads a history book travels in the carriage directly in front of the person who reads fantasy.",
+      "2. Kharyton travels in carriage 2.",
+      "3. Tsvitana and the person who carries a backpack travel in neighbouring carriages.",
+      "4. Tsvitana travels somewhere in front of the person who is going to Kyiv.",
+      "5. The person who carries a suitcase travels in carriage 3.",
+      "6. The person who is going to Dnipro and Ustyna travel in neighbouring carriages.",
+      "7. The person who is going to Lviv travels somewhere in front of the person who carries a guitar case.",
+      "8. Kharyton reads poetry.",
+      "9. Kharyton and the person who is going to Kyiv travel in neighbouring carriages.",
+      "10. The person who reads a thriller and the person who is going to Lviv travel in neighbouring carriages."
+     ]
+    },
+    "errors": [],
+    "warnings": [
+     "constraint 1 \"fantasy == (Ustyna + Filip + Kharyton + Tsvitana) and history == (Ustyna + Filip + Kharyton + Tsvitana) and abs(Ustyna - history) == 1 and abs(Filip - history) == 1 and abs(Kharyton - history) == 1 and abs(Tsvitana - history) == 1 and abs(Ustyna - fantasy) == 1 and abs(Filip - fantasy) == 1 and abs(Kharyton - fantasy) == 1 and abs(Tsvitana - fantasy) == 1\" (for \"1. The person who reads a history book travels in the carriage directl\") can never be true together with the domains and all_different: it is mistranslated. Two variables of one all_different group are never equal; 'same day' compares days, 'neighbouring' is abs(X - Y) == 1."
+    ]
+   },
+   {
+    "kind": "patch",
+    "feedback": "constraint 1 \"fantasy == (Ustyna + Filip + Kharyton + Tsvitana) and history == (Ustyna + Filip + Kharyton + Tsvitana) and abs(Ustyna - history) == 1 and abs(Filip - history) == 1 and abs(Kharyton - history) == 1 and abs(Tsvitana - history) == 1 and abs(Ustyna - fantasy) == 1 and abs(Filip - fantasy) == 1 and abs(Kharyton - fantasy) == 1 and abs(Tsvitana - fantasy) == 1\" (for \"1. The person who reads a history book travels in the carriage directl\") can never be true together with the domains and all_different: it is mistranslated. Two variables of one all_different group are never equal; 'same day' compares days, 'neighbouring' is abs(X - Y) == 1.",
+    "patch": {
+     "fixes": [
+      {
+       "number": 1,
+       "expr": "fantasy != history"
+      }
+     ],
+     "new": [
+      {
+       "condition": "The person who reads a history book travels in the carriage directly in front of the person who reads fantasy.",
+       "expr": "fantasy != history"
+      }
+     ]
+    },
+    "ir": {
+     "variables": {
+      "Ustyna": [
+       1,
+       4
+      ],
+      "Filip": [
+       1,
+       4
+      ],
+      "Kharyton": [
+       1,
+       4
+      ],
+      "Tsvitana": [
+       1,
+       4
+      ],
+      "Kyiv": [
+       1,
+       4
+      ],
+      "Lviv": [
+       1,
+       4
+      ],
+      "Dnipro": [
+       1,
+       4
+      ],
+      "Uzhhorod": [
+       1,
+       4
+      ],
+      "suitcase": [
+       1,
+       4
+      ],
+      "backpack": [
+       1,
+       4
+      ],
+      "guitar_case": [
+       1,
+       4
+      ],
+      "duffel_bag": [
+       1,
+       4
+      ],
+      "thriller": [
+       1,
+       4
+      ],
+      "poetry": [
+       1,
+       4
+      ],
+      "history": [
+       1,
+       4
+      ],
+      "fantasy": [
+       1,
+       4
+      ]
+     },
+     "all_different": [
+      [
+       "Ustyna",
+       "Filip",
+       "Kharyton",
+       "Tsvitana"
+      ],
+      [
+       "Kyiv",
+       "Lviv",
+       "Dnipro",
+       "Uzhhorod"
+      ],
+      [
+       "suitcase",
+       "backpack",
+       "guitar_case",
+       "duffel_bag"
+      ],
+      [
+       "thriller",
+       "poetry",
+       "history",
+       "fantasy"
+      ]
+     ],
+     "constraints": [
+      "fantasy != history",
+      "Kharyton == 2",
+      "abs(Tsvitana - backpack) == 1",
+      "abs(Tsvitana - Kyiv) <= 1",
+      "suitcase == 3",
+      "abs(Ustyna - Dnipro) == 1",
+      "abs(Lviv - guitar_case) <= 1",
+      "Kharyton == poetry",
+      "abs(Kharyton - Kyiv) == 1",
+      "abs(thriller - Lviv) == 1",
+      "fantasy != history"
+     ],
+     "labels": {
+      "1": "Ustyna",
+      "2": "Kharyton",
+      "3": "suitcase",
+      "4": "backpack",
+      "5": "guitar_case",
+      "6": "duffel_bag",
+      "7": "thriller",
+      "8": "poetry",
+      "9": "history",
+      "10": "fantasy"
+     },
+     "conditions": [
+      "1. The person who reads a history book travels in the carriage directly in front of the person who reads fantasy.",
+      "2. Kharyton travels in carriage 2.",
+      "3. Tsvitana and the person who carries a backpack travel in neighbouring carriages.",
+      "4. Tsvitana travels somewhere in front of the person who is going to Kyiv.",
+      "5. The person who carries a suitcase travels in carriage 3.",
+      "6. The person who is going to Dnipro and Ustyna travel in neighbouring carriages.",
+      "7. The person who is going to Lviv travels somewhere in front of the person who carries a guitar case.",
+      "8. Kharyton reads poetry.",
+      "9. Kharyton and the person who is going to Kyiv travel in neighbouring carriages.",
+      "10. The person who reads a thriller and the person who is going to Lviv travel in neighbouring carriages.",
+      "The person who reads a history book travels in the carriage directly in front of the person who reads fantasy."
+     ]
+    },
+    "errors": [],
+    "warnings": []
+   }
+  ],
+  "used_attempt": 2,
+  "solver": {
+   "status": "multiple",
+   "n_solutions": 10,
+   "objective": null,
+   "answer_variables": [
+    "Dnipro",
+    "Filip",
+    "Kharyton",
+    "Kyiv",
+    "Lviv",
+    "Tsvitana",
+    "Ustyna",
+    "Uzhhorod",
+    "backpack",
+    "duffel_bag",
+    "fantasy",
+    "guitar_case",
+    "history",
+    "poetry",
+    "suitcase",
+    "thriller"
+   ],
+   "first_solution": {
+    "Ustyna": 3,
+    "Filip": 4,
+    "Kharyton": 2,
+    "Tsvitana": 1,
+    "Kyiv": 1,
+    "Lviv": 2,
+    "Dnipro": 4,
+    "Uzhhorod": 3,
+    "suitcase": 3,
+    "backpack": 2,
+    "guitar_case": 1,
+    "duffel_bag": 4,
+    "thriller": 1,
+    "poetry": 2,
+    "history": 3,
+    "fantasy": 4
+   },
+   "second_solution": {
+    "Ustyna": 4,
+    "Filip": 3,
+    "Kharyton": 2,
+    "Tsvitana": 1,
+    "Kyiv": 1,
+    "Lviv": 4,
+    "Dnipro": 3,
+    "Uzhhorod": 2,
+    "suitcase": 3,
+    "backpack": 2,
+    "guitar_case": 4,
+    "duffel_bag": 1,
+    "thriller": 3,
+    "poetry": 2,
+    "history": 1,
+    "fantasy": 4
+   }
+  },
+  "presentation": "deterministic"
+ },
+ "error": null,
+ "seconds": 27.0,
+ "llm_calls": 2
+}

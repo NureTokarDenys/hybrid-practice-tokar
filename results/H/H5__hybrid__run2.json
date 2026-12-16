@@ -1,0 +1,80 @@
+{
+ "problem": "H5",
+ "pipeline": "hybrid",
+ "run": 2,
+ "model": "qwen2.5:3b",
+ "timestamp": "2026-12-15T14:05:51",
+ "answer": {
+  "status": "unique",
+  "solution": {
+   "Vlad": "Dell",
+   "Yana": "ThinkPad",
+   "Zoriana": "MacBook"
+  },
+  "objective": null
+ },
+ "trace": {
+  "attempts": [
+   {
+    "ir": {
+     "variables": {
+      "Vlad": [
+       1,
+       3
+      ],
+      "Yana": [
+       1,
+       3
+      ],
+      "Zoriana": [
+       1,
+       3
+      ]
+     },
+     "all_different": [
+      [
+       "Vlad",
+       "Yana",
+       "Zoriana"
+      ]
+     ],
+     "constraints": [
+      "Yana != 3",
+      "Zoriana == 2"
+     ],
+     "labels": {
+      "1": "ThinkPad",
+      "2": "MacBook",
+      "3": "Dell"
+     },
+     "conditions": [
+      "1. Yana's laptop is not the Dell.",
+      "2. Zoriana owns the MacBook."
+     ]
+    },
+    "errors": [],
+    "warnings": []
+   }
+  ],
+  "solver": {
+   "status": "unique",
+   "n_solutions": 1,
+   "objective": null,
+   "answer_variables": [
+    "Vlad",
+    "Yana",
+    "Zoriana"
+   ],
+   "first_solution": {
+    "Vlad": 3,
+    "Yana": 1,
+    "Zoriana": 2
+   },
+   "second_solution": null
+  },
+  "presentation": "deterministic"
+ },
+ "error": null,
+ "seconds": 3.2,
+ "llm_calls": 1
+}
